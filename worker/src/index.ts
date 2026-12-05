@@ -141,6 +141,40 @@ const MODEL_CANDIDATES = [
 let cachedModel: string | null = null;
 
 /**
+ * Pull assistant text out of a buffer of SSE lines, returning [text, unconsumedRemainder].
+ *
+ * Workers AI models do not agree on a payload shape, and the shape changes when Cloudflare
+ * retires a model and you move to its replacement. Reading only one field is what silently
+ * turned the stream into an empty body. Known shapes:
+ *   {"response":"..."}                              classic Workers AI
+ *   {"choices":[{"delta":{"content":"..."}}]}       OpenAI-style deltas
+ *   {"choices":[{"text":"..."}]}                    OpenAI-style completions
+ *   {"delta":{"text":"..."}} / {"token":{"text":"."}}
+ */
+function drainSSE(buf: string): [string, string] {
+  const lines = buf.split("\n");
+  const rest = lines.pop() || "";
+  let text = "";
+  for (const line of lines) {
+    const s = line.trim();
+    if (!s.startsWith("data:")) continue;
+    const payload = s.slice(5).trim();
+    if (!payload || payload === "[DONE]") continue;
+    let j: any;
+    try { j = JSON.parse(payload); } catch { continue; }   // split across chunks; retry later
+    const piece =
+      (typeof j === "string" ? j : null) ??
+      j?.response ??
+      j?.choices?.[0]?.delta?.content ??
+      j?.choices?.[0]?.text ??
+      j?.delta?.text ??
+      j?.token?.text ?? "";
+    if (typeof piece === "string" && piece) text += piece;
+  }
+  return [text, rest];
+}
+
+/**
  * True when the failure is "this model is not available", i.e. worth trying the next one.
  *
  * The wording is the reliable signal, not the status code. Workers AI raises model problems
@@ -276,31 +310,57 @@ export default {
         });
 
         if (wantStream && out instanceof ReadableStream) {
-          cachedModel = candidate;
-          // Workers AI emits SSE ("data: {\"response\":\"…\"}"). Unwrap it to plain text so
-          // the page can append chunks directly instead of reimplementing an SSE parser.
+          // Unwrap the model's SSE into plain text so the page can append chunks directly.
+          // Peek before committing: if the stream yields nothing (a shape we cannot read, or
+          // an empty generation) fall through to the non-streaming call instead of handing
+          // the reader a blank bubble. Once headers are sent we cannot recover, so the
+          // decision has to happen here.
+          const reader = out.getReader();
           const dec = new TextDecoder(), enc = new TextEncoder();
           let buf = "";
-          const plain = new TransformStream<Uint8Array, Uint8Array>({
-            transform(chunk, controller) {
-              buf += dec.decode(chunk, { stream: true });
-              const lines = buf.split("\n");
-              buf = lines.pop() || "";
-              for (const line of lines) {
-                const s = line.trim();
-                if (!s.startsWith("data:")) continue;
-                const payload = s.slice(5).trim();
-                if (!payload || payload === "[DONE]") continue;
-                try {
-                  const piece = JSON.parse(payload)?.response;
-                  if (piece) controller.enqueue(enc.encode(piece));
-                } catch { /* partial JSON across chunks: ignore, next pass picks it up */ }
-              }
-            },
-          });
-          return new Response(out.pipeThrough(plain), {
-            headers: { ...cors, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
-          });
+          let primed = "";
+          let exhausted = false;
+          while (!primed && !exhausted) {
+            const { value, done } = await reader.read();
+            if (done) { exhausted = true; break; }
+            buf += dec.decode(value, { stream: true });
+            const [text, rest] = drainSSE(buf);
+            buf = rest; primed += text;
+          }
+
+          if (primed) {
+            cachedModel = candidate;
+            const body = new ReadableStream<Uint8Array>({
+              start(controller) { controller.enqueue(enc.encode(primed)); },
+              async pull(controller) {
+                const { value, done } = await reader.read();
+                if (done) {
+                  const [tail] = drainSSE(buf + "\n");
+                  if (tail) controller.enqueue(enc.encode(tail));
+                  controller.close();
+                  return;
+                }
+                buf += dec.decode(value, { stream: true });
+                const [text, rest] = drainSSE(buf);
+                buf = rest;
+                if (text) controller.enqueue(enc.encode(text));
+              },
+              cancel() { reader.cancel().catch(() => {}); },
+            });
+            return new Response(body, {
+              headers: { ...cors, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+            });
+          }
+
+          // Streaming produced nothing usable - retry this same model without streaming.
+          try {
+            const plainOut = await env.AI.run(candidate, {
+              messages: chatMessages, max_tokens: 512, temperature: 0.4,
+            });
+            if (plainOut) { cachedModel = candidate; data = plainOut; break; }
+          } catch (e) { /* fall through to the normal error handling below */ }
+          lastStatus = 502; lastBody = "empty stream from " + candidate;
+          continue;
         }
 
         if (out) { cachedModel = candidate; data = out; break; }
