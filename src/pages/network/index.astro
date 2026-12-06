@@ -131,7 +131,7 @@ const topCollabs = nodes
         <div>
           <span class="eyebrow">Explore</span>
           <h1 class="h-page">Collaboration network</h1>
-          <p class="lead">Every node is a co-author. Edges connect researchers who appear together on a paper, with thicker lines for stronger collaborations. Drag a node to pin it in place; double-click to release it. Click a node to see that author's papers, or an edge to see the papers two authors share.</p>
+          <p class="lead">Every node is a co-author, sized by how many papers they appear on. Collaborators sit in rings around the centre: the innermost ring is the people I publish with most often. Lines connect researchers who share a paper, thicker for stronger collaborations. Click a node to see that author's papers, or a line to see the papers two authors share.</p>
         </div>
         <div class="net-stats">
           <div><b>{totalCoauthors}</b><span>Co-authors</span></div>
@@ -146,13 +146,6 @@ const topCollabs = nodes
           <input type="search" id="net-search" placeholder="Find a co-author…" autocomplete="off" />
           <span class="net-search-count" id="net-search-count"></span>
         </div>
-        <label class="net-slider">
-          <span>Min collaborations</span>
-          <input type="range" id="net-min" min="1" max="6" value="1" />
-          <span class="net-min-val" id="net-min-val">1</span>
-        </label>
-        <button type="button" class="net-btn" id="net-freeze" title="Stop the layout from moving">Freeze</button>
-        <button type="button" class="net-btn" id="net-unpin" disabled title="Release all pinned nodes">Unpin all</button>
         <button type="button" class="net-reset" id="net-reset">Reset view</button>
         <a class="btn back-btn" href="/publications">← Back to publications</a>
       </div>
@@ -165,7 +158,12 @@ const topCollabs = nodes
             <span><i class="lg-member"></i>CyReN Lab member</span>
             <span><i class="lg-other"></i>External co-author</span>
           </div>
-          <div class="net-hint" id="net-hint">drag to pin · double-click to unpin · scroll to zoom · click a node or edge for details</div>
+          <div class="net-zoom">
+            <button type="button" id="net-zoom-out" aria-label="Zoom out">−</button>
+            <button type="button" id="net-zoom-in" aria-label="Zoom in">+</button>
+            <button type="button" id="net-fit" class="net-fit">Fit</button>
+          </div>
+          <div class="net-hint" id="net-hint">Select a node or a line to explore shared work.</div>
         </div>
         <aside class="net-panel" id="net-panel">
           <div class="np-empty" id="np-empty">
@@ -198,15 +196,29 @@ const topCollabs = nodes
     var panelDetail = document.getElementById("np-detail");
     var searchEl = document.getElementById("net-search");
     var searchCount = document.getElementById("net-search-count");
-    var minEl = document.getElementById("net-min");
-    var minValEl = document.getElementById("net-min-val");
     var resetBtn = document.getElementById("net-reset");
-    var unpinBtn = document.getElementById("net-unpin");
-    var freezeBtn = document.getElementById("net-freeze");
+    var zoomInBtn = document.getElementById("net-zoom-in");
+    var zoomOutBtn = document.getElementById("net-zoom-out");
+    var fitBtn = document.getElementById("net-fit");
     var hint = document.getElementById("net-hint");
     if (!svgEl) return;
 
     var reduced = typeof matchMedia==="function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // The canvas is a fixed dark navy field in both themes, so the graph palette
+    // is a constant rather than something read from CSS variables.
+    var C = {
+      edge:      "#2e4d73",
+      edgeHot:   "#8fbbe8",
+      edgePick:  "#ffcb05",
+      node:      "#3a7cc4",
+      nodeStroke:"#0b1b31",
+      me:        "#ffcb05",
+      meStroke:  "#00274c",
+      member:    "#ffcb05",
+      label:     "#d3e4f6",
+      labelDim:  "#8aa4c2"
+    };
 
     function loadD3(cb){
       if (window.d3) return cb(window.d3);
@@ -296,7 +308,6 @@ const topCollabs = nodes
     var selectedEdge = null;
     var hoveredNode = null;
     var nodeSel, linkSel, labelSel;
-    var simRef = null;
     var origTransform = null;
     var sRef = null, gRef = null;
     var zoomBehavior = null;
@@ -317,17 +328,20 @@ const topCollabs = nodes
           if (l.source.id === focus) connected.add(l.target.id);
           if (l.target.id === focus) connected.add(l.source.id);
         });
-        nodeSel.style("opacity", function(n){ return connected.has(n.id) ? 1 : 0.18; });
-        linkSel.style("opacity", function(l){ return (l.source.id === focus || l.target.id === focus) ? 0.95 : 0.06; });
-        linkSel.style("stroke", function(l){ return (l.source.id === focus || l.target.id === focus) ? "#143a66" : "#9aaec8"; });
+        nodeSel.style("opacity", function(n){ return connected.has(n.id) ? 1 : 0.14; });
+        linkSel.style("opacity", function(l){ return (l.source.id === focus || l.target.id === focus) ? 0.95 : 0.05; });
+        linkSel.style("stroke", function(l){ return (l.source.id === focus || l.target.id === focus) ? C.edgeHot : C.edge; });
+        if (labelSel) labelSel.style("opacity", function(n){ return connected.has(n.id) ? 1 : 0.15; });
       } else if (selectedEdge) {
-        nodeSel.style("opacity", function(n){ return (n.id === selectedEdge.source.id || n.id === selectedEdge.target.id) ? 1 : 0.18; });
-        linkSel.style("opacity", function(l){ return l === selectedEdge ? 0.95 : 0.06; });
-        linkSel.style("stroke", function(l){ return l === selectedEdge ? "#ffcb05" : "#9aaec8"; });
+        nodeSel.style("opacity", function(n){ return (n.id === selectedEdge.source.id || n.id === selectedEdge.target.id) ? 1 : 0.14; });
+        linkSel.style("opacity", function(l){ return l === selectedEdge ? 1 : 0.05; });
+        linkSel.style("stroke", function(l){ return l === selectedEdge ? C.edgePick : C.edge; });
+        if (labelSel) labelSel.style("opacity", function(n){ return (n.id === selectedEdge.source.id || n.id === selectedEdge.target.id) ? 1 : 0.15; });
       } else {
         nodeSel.style("opacity", 1);
-        linkSel.style("opacity", 0.55);
-        linkSel.style("stroke", "#9aaec8");
+        linkSel.style("opacity", 0.42);
+        linkSel.style("stroke", C.edge);
+        if (labelSel) labelSel.style("opacity", 1);
       }
       nodeSel.classed("selected", function(n){ return n.id === selectedNode; });
     }
@@ -359,115 +373,214 @@ const topCollabs = nodes
 
       var maxCount = d3.max(nodes, function(n){ return n.count; }) || 1;
       var maxW = d3.max(links, function(l){ return l.weight; }) || 1;
-      var rScale = d3.scaleSqrt().domain([0, maxCount]).range([5, 22]);
-      var wScale = d3.scaleLinear().domain([1, maxW]).range([0.7, 3.6]);
+      // Farooq's own count (~90) dwarfs everyone else, so the radius scale is
+      // built from the collaborators only and the hub is sized by hand.
+      var maxCollab = d3.max(nodes.filter(function(n){ return !n.isMe; }), function(n){ return n.count; }) || 1;
+      var rScale = function(c){ return 5 + 17 * Math.sqrt(c / maxCollab); };
+      var radiusOf = function(d){ return d.isMe ? 34 : rScale(d.count); };
+      var wScale = d3.scaleLinear().domain([1, maxW]).range([0.6, 3.4]);
+
+      // ------------------------------------------------------------------
+      // Deterministic radial layout.
+      //
+      // The old force simulation drifted and tangled, which is what made the
+      // graph feel flimsy. Positions are now computed once: Farooq sits at the
+      // centre and every collaborator lands on one of three concentric ellipses
+      // chosen by paper count. Within a ring, nodes are ordered so that each
+      // one sits near the inner-ring collaborator it shares the most work with,
+      // which groups a student's co-authors into a visible cluster.
+      // ------------------------------------------------------------------
+      var CX = w / 2, CY = h / 2;
+      var EX = 1.42, EY = 1.0;              // ellipse stretch (wide canvas)
+      var RING = [
+        { r: 136, off: -90 },               // count >= 5
+        { r: 212, off: -78 },               // count 2-4
+        { r: 274, off: -86 }                // count 1
+      ];
+
+      var wBetween = {};
+      links.forEach(function(l){ wBetween[[l.source, l.target].sort().join("§§")] = l.weight; });
+      function shared(a, b){ return wBetween[[a, b].sort().join("§§")] || 0; }
+
+      // Slot order that puts consecutive items on opposite sides of the ring,
+      // so the heaviest nodes end up spread around instead of bunched in one arc.
+      function spreadSlots(n){
+        var half = Math.ceil(n / 2), out = [];
+        for (var i = 0; i < half; i++){ out.push(i); if (i + half < n) out.push(i + half); }
+        return out;
+      }
+
+      function place(arr, ring){
+        var n = arr.length;
+        if (!n) return;
+        var step = 360 / n;
+        arr.forEach(function(d, i){
+          var a = (ring.off + arr.__slots[i] * step) * Math.PI / 180;
+          d.ang = a;
+          d.x = CX + Math.cos(a) * ring.r * EX;
+          d.y = CY + Math.sin(a) * ring.r * EY;
+        });
+      }
+
+      var me = nodes.find(function(n){ return n.isMe; });
+      me.x = CX; me.y = CY; me.ang = 0;
+
+      var others = nodes.filter(function(n){ return !n.isMe; });
+      var inner  = others.filter(function(n){ return n.count >= 5; }).sort(function(a,b){ return b.count - a.count; });
+      var middle = others.filter(function(n){ return n.count >= 2 && n.count < 5; });
+      var outer  = others.filter(function(n){ return n.count < 2; });
+
+      inner.__slots = spreadSlots(inner.length);
+      place(inner, RING[0]);
+
+      // Anchor each outer-ring node to the already-placed node it shares most
+      // papers with, then sort by that anchor's angle so clusters line up.
+      function clusterSort(arr, pool){
+        return arr.map(function(d){
+          var best = null, bw = 0;
+          pool.forEach(function(p){
+            var s2 = shared(d.id, p.id);
+            if (s2 > bw){ bw = s2; best = p; }
+          });
+          return { d: d, key: best ? best.ang : Math.PI * 4, c: d.count };
+        }).sort(function(a, b){ return (a.key - b.key) || (b.c - a.c); })
+          .map(function(o){ return o.d; });
+      }
+
+      middle = clusterSort(middle, inner);
+      middle.__slots = middle.map(function(_, i){ return i; });
+      place(middle, RING[1]);
+
+      outer = clusterSort(outer, inner.concat(middle));
+      outer.__slots = outer.map(function(_, i){ return i; });
+      place(outer, RING[2]);
 
       var s = d3.select(svgEl);
       sRef = s;
       s.selectAll("*").remove();
+
+      // Soft glow behind the hub, plus faint ring guides.
+      var defs = s.append("defs");
+      var glow = defs.append("radialGradient").attr("id", "net-hub-glow");
+      glow.append("stop").attr("offset", "0%").attr("stop-color", "#ffcb05").attr("stop-opacity", 0.28);
+      glow.append("stop").attr("offset", "100%").attr("stop-color", "#ffcb05").attr("stop-opacity", 0);
+
       var g = s.append("g");
       gRef = g;
+
+      var guides = g.append("g").attr("class", "net-guides");
+      RING.forEach(function(ring){
+        guides.append("ellipse")
+          .attr("cx", CX).attr("cy", CY)
+          .attr("rx", ring.r * EX).attr("ry", ring.r * EY)
+          .attr("fill", "none")
+          .attr("stroke", "#1b3454")
+          .attr("stroke-width", 1)
+          .attr("stroke-dasharray", "2 6");
+      });
+      g.append("circle").attr("cx", CX).attr("cy", CY).attr("r", 120)
+        .attr("fill", "url(#net-hub-glow)").style("pointer-events", "none");
 
       // CyReN members are marked with a maize ring around their own node only,
       // so the marking can never visually claim non-members in between.
       var memberSet = new Set(CYREN_MEMBERS);
 
+      var lookup = {};
+      nodes.forEach(function(n){ lookup[n.id] = n; });
+      links.forEach(function(l){
+        if (typeof l.source === "string") l.source = lookup[l.source];
+        if (typeof l.target === "string") l.target = lookup[l.target];
+      });
+      // Spokes to the hub carry most of the signal, so draw the longer
+      // collaborator-to-collaborator chords first and let the spokes sit on top.
+      links.sort(function(a, b){
+        return (a.source.isMe || a.target.isMe ? 1 : 0) - (b.source.isMe || b.target.isMe ? 1 : 0);
+      });
+
       linkSel = g.append("g").attr("class","net-links").selectAll("line")
         .data(links).enter().append("line")
-        .attr("stroke","#9aaec8")
-        .attr("stroke-opacity", 0.55)
+        .attr("x1", function(d){ return d.source.x; })
+        .attr("y1", function(d){ return d.source.y; })
+        .attr("x2", function(d){ return d.target.x; })
+        .attr("y2", function(d){ return d.target.y; })
+        .attr("stroke", C.edge)
+        .attr("stroke-opacity", 0.42)
         .attr("stroke-width", function(d){ return wScale(d.weight); })
+        .attr("stroke-linecap", "round")
         .attr("data-weight", function(d){ return d.weight; })
         .style("cursor","pointer");
 
       var nodeG = g.append("g").attr("class","net-nodes").selectAll("g")
         .data(nodes).enter().append("g")
         .attr("class","net-node")
+        .attr("transform", function(d){ return "translate(" + d.x + "," + d.y + ")"; })
         .attr("cursor","pointer");
-      // Maize halo for CyReN members (drawn first, behind the main circle)
+      // Generous invisible hit target so small outer-ring nodes stay clickable.
+      nodeG.append("circle")
+        .attr("r", function(d){ return Math.max(radiusOf(d) + 7, 13); })
+        .attr("fill", "transparent");
+      // Maize halo for CyReN members (drawn behind the main circle)
       nodeG.filter(function(d){ return !d.isMe && memberSet.has(d.id); })
         .append("circle")
         .attr("class","cyren-halo")
-        .attr("r", function(d){ return rScale(d.count) + 5; })
+        .attr("r", function(d){ return radiusOf(d) + 4.5; })
         .attr("fill", "none")
-        .attr("stroke", "#ffcb05")
-        .attr("stroke-width", 2.2)
-        .attr("stroke-opacity", 0.95);
+        .attr("stroke", C.member)
+        .attr("stroke-width", 2)
+        .attr("stroke-opacity", 0.9);
       nodeG.append("circle")
         .attr("class", "node-core")
-        .attr("r", function(d){ return rScale(d.count); })
-        .attr("fill", function(d){ return d.isMe ? "#ffcb05" : "#1f5394"; })
-        .attr("stroke", function(d){ return d.isMe ? "#00274c" : "#fff"; })
-        .attr("stroke-width", function(d){ return d.isMe ? 2.5 : 1.4; });
+        .attr("r", radiusOf)
+        .attr("fill", function(d){ return d.isMe ? C.me : C.node; })
+        .attr("stroke", function(d){ return d.isMe ? C.meStroke : C.nodeStroke; })
+        .attr("stroke-width", function(d){ return d.isMe ? 3 : 1.6; });
       nodeG.append("title").text(function(d){
         var nm = (d.full && d.full !== d.id) ? (d.id + " — " + d.full) : d.id;
         return nm + " — " + d.count + " paper" + (d.count===1?"":"s");
       });
-      nodeG.filter(function(d){ return d.isMe || rScale(d.count) >= 10; })
-        .append("text")
-        .text(function(d){ return d.id; })
-        .attr("font-family", "IBM Plex Mono, monospace")
-        .attr("font-size", function(d){ return d.isMe ? 12 : 10; })
-        .attr("fill", "#0c1b2e")
-        .attr("dx", function(d){ return rScale(d.count) + 5; })
-        .attr("dy", 4)
-        .style("pointer-events","none");
+
+      // Labels: the hub plus the inner ring only, so the canvas stays readable.
+      // Each label is pushed outward along its own radius.
+      labelSel = g.append("g").attr("class","net-labels")
+        .selectAll("text")
+        .data(nodes.filter(function(d){ return d.isMe || d.count >= 5; }))
+        .enter().append("text")
+        .text(function(d){ return d.full || d.id; })
+        .attr("font-family", "IBM Plex Mono, ui-monospace, monospace")
+        .attr("font-size", function(d){ return d.isMe ? 13 : 11; })
+        .attr("font-weight", function(d){ return d.isMe ? 600 : 400; })
+        .attr("fill", function(d){ return d.isMe ? C.me : C.label; })
+        .attr("x", function(d){
+          if (d.isMe) return CX;
+          return d.x + Math.cos(d.ang) * (radiusOf(d) + 8);
+        })
+        .attr("y", function(d){
+          if (d.isMe) return CY + radiusOf(d) + 20;
+          return d.y + Math.sin(d.ang) * (radiusOf(d) + 8) + 4;
+        })
+        .attr("text-anchor", function(d){
+          if (d.isMe) return "middle";
+          return Math.cos(d.ang) >= 0 ? "start" : "end";
+        })
+        .style("pointer-events","none")
+        .style("paint-order","stroke")
+        .attr("stroke", "#0a1628")
+        .attr("stroke-width", 3)
+        .attr("stroke-linejoin", "round");
 
       nodeSel = nodeG;
 
-      var sim = d3.forceSimulation(nodes)
-        .force("link", d3.forceLink(links).id(function(d){ return d.id; })
-          .distance(function(d){ return 95 / Math.sqrt(d.weight); })
-          .strength(0.6))
-        .force("charge", d3.forceManyBody().strength(-200))
-        .force("center", d3.forceCenter(w/2, h/2))
-        .force("collide", d3.forceCollide().radius(function(d){ return rScale(d.count) + 6; }));
-      simRef = sim;
-      if (reduced) sim.alphaDecay(0.5);
-
-      sim.on("tick", function(){
-        linkSel
-          .attr("x1", function(d){ return d.source.x; })
-          .attr("y1", function(d){ return d.source.y; })
-          .attr("x2", function(d){ return d.target.x; })
-          .attr("y2", function(d){ return d.target.y; });
-        nodeG.attr("transform", function(d){ return "translate(" + d.x + "," + d.y + ")"; });
-      });
-
-      // Dragging PINS a node where you drop it. Previously fx/fy were cleared on
-      // release, so the simulation immediately pulled the node back and the layout
-      // appeared to "reset". Pinned nodes stay put so the graph can be arranged
-      // and inspected. Double-click a node to unpin it; "Reset view" unpins all.
-      function dragstart(event, d){ if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; }
-      function dragmove(event, d){ d.fx = event.x; d.fy = event.y; }
-      function dragend(event, d){
-        if (!event.active) sim.alphaTarget(0);
-        d.fx = event.x; d.fy = event.y;   // keep it pinned
-        d.pinned = true;
-        markPinned();
-      }
-      nodeG.call(d3.drag().on("start", dragstart).on("drag", dragmove).on("end", dragend));
-
-      function markPinned(){
-        nodeG.classed("pinned", function(n){ return !!n.pinned; });
-        var n = nodes.filter(function(x){ return x.pinned; }).length;
-        if (unpinBtn) {
-          unpinBtn.disabled = n === 0;
-          unpinBtn.textContent = n ? ("Unpin " + n) : "Unpin all";
-        }
-      }
-      // Double-click releases a single node back to the simulation.
-      nodeG.on("dblclick", function(event, d){
-        event.stopPropagation();
-        d.fx = null; d.fy = null; d.pinned = false;
-        markPinned();
-        sim.alpha(0.3).restart();
-      });
-
-      zoomBehavior = d3.zoom().scaleExtent([0.4, 4]).on("zoom", function(e){ g.attr("transform", e.transform); });
+      zoomBehavior = d3.zoom().scaleExtent([0.5, 5]).on("zoom", function(e){ g.attr("transform", e.transform); });
       s.call(zoomBehavior);
-      s.on("dblclick.zoom", null); // dblclick is reserved for unpinning a node
+      s.on("dblclick.zoom", null);
       origTransform = d3.zoomIdentity;
+
+      function fitView(){
+        s.transition().duration(reduced?0:400).call(zoomBehavior.transform, d3.zoomIdentity);
+      }
+      if (zoomInBtn) zoomInBtn.addEventListener("click", function(){ s.transition().duration(reduced?0:200).call(zoomBehavior.scaleBy, 1.4); });
+      if (zoomOutBtn) zoomOutBtn.addEventListener("click", function(){ s.transition().duration(reduced?0:200).call(zoomBehavior.scaleBy, 1/1.4); });
+      if (fitBtn) fitBtn.addEventListener("click", fitView);
 
       // Click handlers
       nodeG.on("click", function(event, d){
@@ -489,9 +602,9 @@ const topCollabs = nodes
         applyVisualState();
       });
       linkSel.on("mouseenter", function(event, d){
-        d3.select(this).attr("stroke", "#143a66").attr("stroke-opacity", 0.95);
+        d3.select(this).attr("stroke", C.edgeHot).attr("stroke-opacity", 0.95);
       }).on("mouseleave", function(event, d){
-        if (selectedEdge !== d) d3.select(this).attr("stroke", "#9aaec8").attr("stroke-opacity", selectedEdge?0.06:0.55);
+        if (selectedEdge !== d) d3.select(this).attr("stroke", C.edge).attr("stroke-opacity", selectedEdge?0.05:0.42);
       });
       // Background click clears selection
       s.on("click", function(){ selectNone(); clearDetail(); });
@@ -508,13 +621,15 @@ const topCollabs = nodes
         var raw = (searchEl.value || "").trim();
         var tokens = raw.toLowerCase().split(/\s+/).filter(Boolean);
         if (!tokens.length){
-          nodeG.style("opacity", 1); linkSel.style("opacity", 0.55);
+          nodeG.style("opacity", 1); linkSel.style("opacity", 0.42);
+          if (labelSel) labelSel.style("opacity", 1);
           if (searchCount) searchCount.textContent = "";
           return [];
         }
         var match = new Set();
         nodes.forEach(function(n){ if (nodeMatches(n, tokens)) match.add(n.id); });
         nodeG.style("opacity", function(n){ return match.has(n.id) ? 1 : 0.12; });
+        if (labelSel) labelSel.style("opacity", function(n){ return match.has(n.id) ? 1 : 0.12; });
         linkSel.style("opacity", function(l){
           return (match.has(l.source.id) && match.has(l.target.id)) ? 0.75
                : (match.has(l.source.id) || match.has(l.target.id)) ? 0.35 : 0.04;
@@ -527,60 +642,12 @@ const topCollabs = nodes
         if (found.length === 1) focusOn(found[0]);
       });
 
-      // Min collaborations filter (hides edges with weight below threshold, and isolated nodes)
-      minEl.addEventListener("input", function(){
-        var th = parseInt(minEl.value, 10);
-        minValEl.textContent = String(th);
-        var keepNodes = new Set([NODES_INSTANCE.find(function(n){return n.isMe;}).id]);
-        linkSel.style("display", function(l){
-          var keep = l.weight >= th;
-          if (keep) { keepNodes.add(l.source.id); keepNodes.add(l.target.id); }
-          return keep ? "" : "none";
-        });
-        nodeG.style("display", function(n){ return keepNodes.has(n.id) ? "" : "none"; });
-        sim.alpha(0.3).restart();
-      });
-
-      // Release every pinned node without disturbing zoom or filters.
-      if (unpinBtn) unpinBtn.addEventListener("click", function(){
-        nodes.forEach(function(n){ n.fx = null; n.fy = null; n.pinned = false; });
-        markPinned();
-        frozen = false; syncFreeze();
-        sim.alpha(0.6).restart();
-      });
-
-      // Freeze halts the force simulation entirely so nothing drifts while you
-      // pan and zoom. Zoom, drag, and selection all still work when frozen.
-      var frozen = false;
-      function syncFreeze(){
-        if (!freezeBtn) return;
-        freezeBtn.textContent = frozen ? "Resume" : "Freeze";
-        freezeBtn.classList.toggle("on", frozen);
-        if (hint) hint.textContent = frozen
-          ? "layout frozen · drag to arrange · double-click a node to unpin"
-          : "drag to pin · double-click to unpin · scroll to zoom · click a node or edge for details";
-      }
-      if (freezeBtn) freezeBtn.addEventListener("click", function(){
-        frozen = !frozen;
-        if (frozen) sim.stop(); else sim.alpha(0.3).restart();
-        syncFreeze();
-      });
-      syncFreeze();
-
       resetBtn.addEventListener("click", function(){
         searchEl.value = "";
         if (searchCount) searchCount.textContent = "";
-        minEl.value = "1";
-        minValEl.textContent = "1";
-        linkSel.style("display", "");
-        nodeG.style("display", "");
-        nodes.forEach(function(n){ n.fx = null; n.fy = null; n.pinned = false; });
-        markPinned();
-        frozen = false; syncFreeze();
         selectNone();
         clearDetail();
-        s.transition().duration(reduced?0:450).call(zoomBehavior.transform, d3.zoomIdentity);
-        sim.alpha(0.9).restart();
+        fitView();
       });
 
       // Allow Enter in search to focus first match
@@ -610,28 +677,37 @@ const topCollabs = nodes
   .net-toolbar .search { display: flex; align-items: center; gap: .5rem; flex: 1 1 220px; min-width: 200px; background: var(--bg); border: 1px solid var(--border-strong); border-radius: 7px; padding: .1rem .7rem; color: var(--text-mute); }
   .net-toolbar .search input { flex: 1; border: 0; outline: 0; background: none; font-family: var(--ff-sans); font-size: 13px; color: var(--text); padding: .5rem 0; }
   .net-search-count { font-family: var(--ff-mono); font-size: 10.5px; color: var(--text-mute); white-space: nowrap; padding-right: .2rem; }
-  .net-slider { display: flex; align-items: center; gap: .55rem; font-family: var(--ff-mono); font-size: 11.5px; color: var(--text-mute); }
-  .net-slider input[type=range] { accent-color: var(--blue); width: 110px; }
-  .net-min-val { font-weight: 600; color: var(--blue-link); min-width: 12px; text-align: right; }
-  .net-reset, .net-btn { font-family: var(--ff-mono); font-size: 12px; padding: .4rem .8rem; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-soft); border-radius: 6px; cursor: pointer; }
-  .net-reset:hover, .net-btn:hover:not(:disabled) { background: var(--blue); color: #fff; border-color: var(--blue); }
-  .net-btn:disabled { opacity: .45; cursor: default; }
-  .net-btn.on { background: var(--maize); color: #00274c; border-color: var(--maize); }
-  /* Pinned nodes carry a dashed maize ring so it is obvious what you placed. */
-  .net-node.pinned .node-core { stroke: var(--maize); stroke-width: 2.6; stroke-dasharray: 3 2; }
+  .net-reset { font-family: var(--ff-mono); font-size: 12px; padding: .4rem .8rem; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-soft); border-radius: 6px; cursor: pointer; }
+  .net-reset:hover { background: var(--blue); color: #fff; border-color: var(--blue); }
   .back-btn { font-family: var(--ff-mono); font-size: 12px; margin-left: auto; }
 
   .net-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 34%, 480px); gap: 1.2rem; align-items: start; }
-  .net-canvas { min-width: 0; max-width: 100%; overflow: hidden; position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: .6rem; aspect-ratio: 3 / 2.1; }
+  /* The canvas is a fixed dark navy field in both themes: the graph palette is
+     tuned for it, and a light background washed the thin edges out entirely. */
+  .net-canvas { min-width: 0; max-width: 100%; overflow: hidden; position: relative;
+    background: radial-gradient(130% 110% at 50% 45%, #13233d 0%, #080f1c 100%);
+    border: 1px solid #1c3150; border-radius: var(--radius); padding: .6rem; aspect-ratio: 3 / 2.1; }
   #net-svg { width: 100%; height: 100%; display: block; }
-  .net-legend { position: absolute; top: 12px; left: 14px; display: flex; gap: 1rem; font-family: var(--ff-mono); font-size: 10.5px; color: var(--text-soft); pointer-events: none; background: var(--surface); padding: .35rem .7rem; border: 1px solid var(--border); border-radius: 6px; }
+  .net-legend { position: absolute; top: 12px; left: 14px; display: flex; gap: 1rem; font-family: var(--ff-mono); font-size: 10.5px; color: #a9c0da; pointer-events: none; background: rgba(8, 15, 28, .72); padding: .35rem .7rem; border: 1px solid #22395b; border-radius: 6px; }
   .net-legend span { display: inline-flex; align-items: center; gap: .4rem; }
   .net-legend i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; box-sizing: border-box; }
   .net-legend .lg-me { background: #ffcb05; border: 1.5px solid #00274c; }
-  .net-legend .lg-member { background: #1f5394; box-shadow: 0 0 0 2px #ffcb05; margin: 2px; }
-  .net-legend .lg-other { background: #1f5394; }
-  .net-hint { position: absolute; bottom: 10px; left: 12px; right: 12px; text-align: center; font-family: var(--ff-mono); font-size: 10.5px; color: var(--text-mute); pointer-events: none; }
-  .net-node.selected circle { stroke: var(--maize) !important; stroke-width: 3.5 !important; }
+  .net-legend .lg-member { background: #3a7cc4; box-shadow: 0 0 0 2px #ffcb05; margin: 2px; }
+  .net-legend .lg-other { background: #3a7cc4; }
+
+  .net-zoom { position: absolute; top: 12px; right: 14px; display: flex; gap: .3rem; }
+  .net-zoom button { font-family: var(--ff-mono); font-size: 14px; line-height: 1; width: 28px; height: 28px; display: grid; place-items: center;
+    border: 1px solid #22395b; background: rgba(8, 15, 28, .78); color: #cfe0f2; border-radius: 6px; cursor: pointer; padding: 0; }
+  .net-zoom button.net-fit { width: auto; padding: 0 .55rem; font-size: 11px; letter-spacing: .04em; }
+  .net-zoom button:hover { background: #1f5394; border-color: #3a7cc4; color: #fff; }
+
+  .net-hint { position: absolute; bottom: 12px; left: 14px; right: 110px; text-align: left; font-family: var(--ff-mono); font-size: 10.5px; color: #8aa4c2; pointer-events: none; }
+  /* The graph nodes are created at runtime by d3, so they never carry Astro's
+     scoped data attribute. Nesting under #net-svg with :global() is what makes
+     these rules reach them. */
+  #net-svg :global(.net-node.selected .node-core) { stroke: #ffcb05 !important; stroke-width: 4 !important; }
+  #net-svg :global(.net-node.selected) { filter: drop-shadow(0 0 7px rgba(255, 203, 5, .65)); }
+  #net-svg :global(.net-node:hover .node-core) { stroke: #8fbbe8; }
 
   .net-panel { position: relative; z-index: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.1rem 1.2rem; overflow-y: auto; max-height: 78vh; overflow-wrap: break-word; }
   .np-eyebrow { font-family: var(--ff-mono); font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--blue-link); margin-bottom: .8rem; display: block; }
