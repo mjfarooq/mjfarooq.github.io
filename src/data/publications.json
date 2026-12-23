@@ -1,5 +1,24 @@
 [
   {
+    "title": "Inter-Slice Radio Resource Allocation With Elastic Traffic and Load-Coupled Interference",
+    "ref": "J26",
+    "authors": [
+      "X. Wu",
+      "J. Farooq",
+      "T. Li"
+    ],
+    "authors_str": "X. Wu*, J. Farooq, and T. Li",
+    "year": 2027,
+    "type": "Journal",
+    "venue": "in IEEE Wireless Communications Letters",
+    "url": "",
+    "tags": [
+      "NextG / O-RAN",
+      "Networks"
+    ],
+    "links": []
+  },
+  {
     "title": "Game Theory for Security: With Applications to Cyber-Physical Systems",
     "ref": "B5",
     "authors": [
@@ -935,7 +954,7 @@
   },
   {
     "title": "Deep Reinforcement Learning for Jamming-Resilient PRB Orchestration in O-RAN Networks",
-    "ref": "U10",
+    "ref": "U9",
     "authors": [
       "E. Delavari",
       "A. Alghadhban",
@@ -950,25 +969,6 @@
       "NextG / O-RAN",
       "Cyber Resilience",
       "AI / Learning"
-    ],
-    "links": []
-  },
-  {
-    "title": "Inter-Slice Radio Resource Allocation With Elastic Traffic and Load-Coupled Interference",
-    "ref": "U9",
-    "authors": [
-      "X. Wu",
-      "J. Farooq",
-      "T. Li"
-    ],
-    "authors_str": "X. Wu*, J. Farooq, and T. Li",
-    "year": 2026,
-    "type": "Preprint",
-    "venue": "submitted to IEEE Wireless Communications Letters",
-    "url": "",
-    "tags": [
-      "NextG / O-RAN",
-      "Networks"
     ],
     "links": []
   },
